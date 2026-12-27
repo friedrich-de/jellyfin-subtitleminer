@@ -71,6 +71,10 @@ export interface PluginApi {
   uploadDictionary(file: Blob, name: string, signal?: AbortSignal): Promise<DictionariesView>;
   /** Only an administrator may: the server downloads a dictionary's zip and imports it. */
   downloadDictionary(url: string): Promise<DictionariesView>;
+  /** Only an administrator may: the server looks for newer revisions, and imports those there are. */
+  updateDictionaries(): Promise<DictionariesView>;
+  /** Only an administrator may: has the server do so by itself once a day, or no longer. */
+  setDictionaryUpdates(automatic: boolean): Promise<DictionariesView>;
   /** Only an administrator may. */
   stopDictionaryImport(): Promise<DictionariesView>;
   /** Only an administrator may: every dictionary's id once, the first first. */
@@ -218,6 +222,11 @@ export function createPluginApi(fetchFn: Fetch, base: string, token: string): Pl
 
     downloadDictionary: (url) =>
       sendJson<DictionariesView>('POST', dictionaries('/Download'), { Url: url }),
+
+    updateDictionaries: () => sendJson<DictionariesView>('POST', dictionaries('/Updates')),
+
+    setDictionaryUpdates: (automatic) =>
+      sendJson<DictionariesView>('PUT', dictionaries('/Updates'), { Automatic: automatic }),
 
     stopDictionaryImport: () => sendJson<DictionariesView>('DELETE', dictionaries('/Import')),
 

@@ -20,7 +20,10 @@ internal sealed class YomitanZip
 
     public string? FrequencyMode { get; init; }
 
+    /// <summary>Gets the address that tells the newest revision; with one, the dictionary can be updated.</summary>
     public string? IndexUrl { get; init; }
+
+    public string? DownloadUrl { get; init; }
 
     /// <summary>Gets the rows of the term banks, 2 rows to a bank.</summary>
     public List<object?[]> Terms { get; init; } = [];
@@ -44,6 +47,41 @@ internal sealed class YomitanZip
     public static object?[] Term(string expression, string reading, string definitionTags, string rules, int score, object[] glossary, int sequence = 0, string termTags = "") =>
         [expression, reading, definitionTags, rules, score, glossary, sequence, termTags];
 
+    /// <summary>The index.json, as the zip has it and as a publisher puts it at <see cref="IndexUrl"/>.</summary>
+    public string WriteIndex()
+    {
+        if (Index is not null)
+        {
+            return Index;
+        }
+
+        var index = new Dictionary<string, object?>
+        {
+            ["title"] = Title,
+            ["revision"] = Revision,
+            ["format"] = Format,
+            ["author"] = "Tests",
+            ["attribution"] = "Made for the tests",
+        };
+        if (FrequencyMode is not null)
+        {
+            index["frequencyMode"] = FrequencyMode;
+        }
+
+        if (IndexUrl is not null)
+        {
+            index["isUpdatable"] = true;
+            index["indexUrl"] = IndexUrl;
+        }
+
+        if (DownloadUrl is not null)
+        {
+            index["downloadUrl"] = DownloadUrl;
+        }
+
+        return JsonSerializer.Serialize(index);
+    }
+
     public string Write(string folder, string name = "dictionary.zip")
     {
         var path = Path.Combine(folder, name);
@@ -64,32 +102,9 @@ internal sealed class YomitanZip
             }
         }
 
-        if (Index is null)
+        if (Index is null or { Length: > 0 })
         {
-            var index = new Dictionary<string, object?>
-            {
-                ["title"] = Title,
-                ["revision"] = Revision,
-                ["format"] = Format,
-                ["author"] = "Tests",
-                ["attribution"] = "Made for the tests",
-            };
-            if (FrequencyMode is not null)
-            {
-                index["frequencyMode"] = FrequencyMode;
-            }
-
-            if (IndexUrl is not null)
-            {
-                index["isUpdatable"] = true;
-                index["indexUrl"] = IndexUrl;
-            }
-
-            Add("index.json", JsonSerializer.Serialize(index));
-        }
-        else if (Index.Length > 0)
-        {
-            Add("index.json", Index);
+            Add("index.json", WriteIndex());
         }
 
         Banks("term_bank", Terms);

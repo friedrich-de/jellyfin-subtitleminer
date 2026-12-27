@@ -6,6 +6,7 @@ import type {
   DictionariesView,
   DictionaryImport,
   DictionaryImportOutcome,
+  DictionaryUpdates,
   DictionaryView,
   WordAudioView,
 } from '@/api/types';
@@ -25,6 +26,7 @@ function dictionary(title: string, overrides: Partial<DictionaryView> = {}): Dic
     Styles: '',
     Bytes: 211_300_000,
     Imported: '2026-11-24T01:00:00Z',
+    Updatable: false,
     ...overrides,
   };
 }
@@ -34,17 +36,29 @@ interface Asked {
   Source: string;
   Title?: string;
   Error?: string;
+  /** The dictionary this is a newer revision of, by its id. */
+  updates?: string;
   looks: number;
+}
+
+/** What the server finds when it looks for newer revisions. */
+interface Newer {
+  /** Revisions, by the title of the dictionary that has them. */
+  revisions?: Record<string, string>;
+  problems?: DictionaryUpdates['Problems'];
+  /** The answer that refuses the look. */
+  refused?: string;
 }
 
 /**
  * The plugin's dictionaries as the server keeps them. One import runs at a time and the others
  * wait their turn: a download takes two looks, an upload one, and a file that is not a zip none.
  */
-function plugin(start: DictionaryView[], mayManage: boolean) {
+function plugin(start: DictionaryView[], mayManage: boolean, newer: Newer = {}) {
   let list = [...start];
   let job: Omit<DictionaryImport, 'Waiting' | 'Finished'> = { State: 'idle', Progress: 0 };
   let current: Asked | null = null;
+  let updates: DictionaryUpdates = { Automatic: true, Looking: false, Problems: [] };
   const waiting: Asked[] = [];
   const finished: DictionaryImportOutcome[] = [];
   let wordAudio: WordAudioView = { Set: false };
@@ -53,6 +67,7 @@ function plugin(start: DictionaryView[], mayManage: boolean) {
   const view = (): DictionariesView => ({
     Dictionaries: list,
     Import: { ...job, Waiting: waiting.length, Finished: [...finished] },
+    Updates: updates,
     MayManage: mayManage,
     WordAudio: mayManage ? wordAudio : { Set: wordAudio.Set },
   });
@@ -71,7 +86,11 @@ function plugin(start: DictionaryView[], mayManage: boolean) {
       Source: asked.Source,
       ...(error === undefined ? { Title: asked.Title! } : { Error: error }),
     });
-    if (error === undefined) {
+    if (error === undefined && asked.updates !== undefined) {
+      list = list.map((item) =>
+        item.Id === asked.updates ? { ...item, Revision: newer.revisions![item.Title]! } : item,
+      );
+    } else if (error === undefined) {
       list = [
         ...list,
         dictionary(asked.Title!, { Id: asked.Title!.split(/[. ]/)[0]!.toLowerCase() }),
@@ -84,6 +103,20 @@ function plugin(start: DictionaryView[], mayManage: boolean) {
   };
   /** One look at the import: it gets half way, or ends and lets the next one start. */
   function look(): void {
+    if (updates.Looking) {
+      for (const item of list.filter((one) => one.Updatable)) {
+        const revision = newer.revisions?.[item.Title];
+        if (revision === undefined || revision === item.Revision) continue;
+        ask({ Source: item.DownloadUrl!, Title: item.Title, updates: item.Id, looks: 2 });
+      }
+      updates = {
+        ...updates,
+        Looking: false,
+        Looked: '2026-12-27T15:20:00Z',
+        Problems: newer.problems ?? [],
+      };
+      return;
+    }
     if (current === null) return;
     if ((current.looks -= 1) > 0) {
       job = { ...job, Progress: 0.5 };
@@ -135,7 +168,18 @@ function plugin(start: DictionaryView[], mayManage: boolean) {
         );
       });
     }
+    if (request.path === 'Dictionaries/Updates' && request.method === 'POST') {
+      if (newer.refused !== undefined) return problem(403, newer.refused);
+      updates = { ...updates, Looking: true, Problems: [] };
+      return json(view(), 202);
+    }
+    if (request.path === 'Dictionaries/Updates' && request.method === 'PUT') {
+      if (newer.refused !== undefined) return problem(403, newer.refused);
+      updates = { ...updates, Automatic: (request.body as { Automatic: boolean }).Automatic };
+      return json(view());
+    }
     if (request.path === 'Dictionaries/Import' && request.method === 'DELETE') {
+      updates = { ...updates, Looking: false };
       if (current !== null) {
         for (const asked of waiting.splice(0)) end(asked, 'The import was stopped.');
         end(current, 'The import was stopped.');
@@ -293,6 +337,118 @@ describe('the dictionary settings', () => {
     expect(
       button(page, 'Add JMnedict, names of people and places').attributes('disabled'),
     ).toBeUndefined();
+  });
+
+  it('suggest the free dictionaries that are not there yet, whatever their titles', async () => {
+    const page = await open(
+      plugin(
+        [
+          dictionary('言ノ果テ ことば'),
+          dictionary('Its own name', {
+            DownloadUrl:
+              'https://github.com/friedrich-de/kotonohate/releases/latest/download/terms-en.zip',
+          }),
+        ],
+        true,
+      ),
+    );
+
+    expect(
+      page
+        .findAll('.suggested button')
+        .map((item) => [item.text(), 'disabled' in item.attributes()]),
+    ).toEqual([
+      ['Add Jitendex, Japanese to English', false],
+      ['Add Kotonohate English, words explained in English', true],
+      ['Add Kotonohate Japanese, words explained in Japanese', true],
+      ['Add JMnedict, names of people and places', false],
+    ]);
+  });
+
+  it('let an administrator update the dictionaries, and say which were', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const updatable = { Updatable: true, DownloadUrl: 'https://example.org/words.zip' };
+    const newer: Newer = { revisions: { Words: '2026.12.26', Names: '2026.12.27' } };
+    const server = plugin(
+      [
+        dictionary('Words', updatable),
+        dictionary('Names', updatable),
+        dictionary('Pitches'),
+        dictionary('Kanjium'),
+      ],
+      true,
+      newer,
+    );
+    const page = await open(server);
+    expect(find(page, 'updates-looked').text()).toBe('Not looked yet.');
+    expect(find(page, 'not-updatable').text()).toContain('Pitches, Kanjium.');
+
+    await find(page, 'update-dictionaries').trigger('click');
+    await flushPromises();
+    expect(find(page, 'import-progress').text()).toContain('Looking for newer revisions…');
+    expect(find(page, 'update-dictionaries').attributes('disabled')).toBeDefined();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(find(page, 'import-progress').text()).toContain('Downloading words.zip… 0%, 1 more');
+    await vi.advanceTimersByTimeAsync(1_600);
+    expect(find(page, 'dictionary-message').text()).toBe(
+      '2 dictionaries are updated: Words, Names.',
+    );
+    expect(find(page, 'dictionary-Words').text()).toContain('revision 2026.12.26');
+    expect(find(page, 'updates-looked').text()).toMatch(/^Last looked: Dec 27, 2026/);
+
+    // Nothing newer: that is said too, and what could not be asked by its name.
+    await find(page, 'update-dictionaries').trigger('click');
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(find(page, 'dictionary-message').text()).toBe('All dictionaries are up to date.');
+
+    newer.problems = [{ Title: 'Names', Error: 'The address answered 404 Not Found.' }];
+    newer.revisions = { ...newer.revisions, Words: '2027.1.1' };
+    await find(page, 'update-dictionaries').trigger('click');
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect(find(page, 'dictionary-message').text()).toBe(
+      'Words is updated.\nNames: Its newest revision is not known. The address answered 404 Not Found.',
+    );
+    expect(find(page, 'dictionary-message').attributes('role')).toBe('alert');
+
+    // A look that is stopped is not said to have found everything up to date.
+    await find(page, 'update-dictionaries').trigger('click');
+    await flushPromises();
+    await button(page, 'Stop').trigger('click');
+    await flushPromises();
+    expect(page.find('[data-testid="import-progress"]').exists()).toBe(false);
+    expect(page.find('[data-testid="dictionary-message"]').exists()).toBe(false);
+  });
+
+  it('let an administrator turn the automatic updates off', async () => {
+    const newer: Newer = {};
+    const server = plugin([dictionary('Words', { Updatable: true })], true, newer);
+    const page = await open(server);
+    const box = () => find(page, 'automatic-updates').element as HTMLInputElement;
+    expect(box().checked).toBe(true);
+    expect(page.find('[data-testid="not-updatable"]').exists()).toBe(false);
+
+    await find(page, 'automatic-updates').setValue(false);
+    await flushPromises();
+    expect(server.sent.at(-1)!.body).toEqual({ Automatic: false });
+    expect(box().checked).toBe(false);
+
+    // What the server refuses does not look as if it had been taken.
+    newer.refused = 'Only an administrator may.';
+    await find(page, 'automatic-updates').setValue(true);
+    await flushPromises();
+    expect(box().checked).toBe(false);
+    expect(find(page, 'dictionary-message').text()).toBe('Only an administrator may.');
+    await find(page, 'update-dictionaries').trigger('click');
+    await flushPromises();
+    expect(find(page, 'dictionary-message').text()).toBe('Only an administrator may.');
+  });
+
+  it('offer no updates where no dictionary has any', async () => {
+    const page = await open(plugin([dictionary('Pitches')], true));
+
+    expect(page.find('[data-testid="dictionary-updates"]').exists()).toBe(false);
   });
 
   it('let an administrator set an audio source for words, which the page does not keep', async () => {

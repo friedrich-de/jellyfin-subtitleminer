@@ -127,8 +127,10 @@ export interface DictionaryView {
   Author?: string;
   Url?: string;
   Attribution?: string;
-  /** Where a newer revision can be downloaded. */
+  /** Where its newest revision can be downloaded. */
   DownloadUrl?: string;
+  /** Whether it names where newer revisions are announced, so that the server can update it. */
+  Updatable: boolean;
   /** Its stylesheet, which the popup keeps to its definitions. */
   Styles: string;
   /** The size of its file on the server. */
@@ -163,10 +165,23 @@ export interface DictionaryImportOutcome {
   Error?: string;
 }
 
+/** How the dictionaries are kept up to date. */
+export interface DictionaryUpdates {
+  /** Whether the server looks for newer revisions by itself, once a day. */
+  Automatic: boolean;
+  /** Whether it looks for them now. */
+  Looking: boolean;
+  /** When it last looked. */
+  Looked?: string;
+  /** The dictionaries whose newest revision could not be asked for then, for administrators only. */
+  Problems: { Title: string; Error: string }[];
+}
+
 export interface DictionariesView {
   /** In the order lookups read them. */
   Dictionaries: DictionaryView[];
   Import: DictionaryImport;
+  Updates: DictionaryUpdates;
   /** Whether the user may add, arrange and remove them: administrators may. */
   MayManage: boolean;
   /** Where words' sounds come from. Missing from a plugin older than 2.0. */

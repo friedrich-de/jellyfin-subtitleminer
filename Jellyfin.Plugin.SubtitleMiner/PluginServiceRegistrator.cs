@@ -59,15 +59,23 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<ISharedSettings, PluginSharedSettings>();
         serviceCollection.AddSingleton(provider => new AnkiClient(AnkiClient.CreateHandler(), provider.GetRequiredService<ILogger<AnkiClient>>()));
         serviceCollection.AddSingleton(provider => new AnkiGate(provider.GetRequiredService<UserSettingsStore>(), provider.GetRequiredService<ISharedSettings>()));
-        serviceCollection.AddSingleton(provider => new DictionaryServices(
-            new DictionaryLibrary(Path.Combine(Data(provider), "dictionaries"), provider.GetRequiredService<ILogger<DictionaryLibrary>>()),
-            new DictionaryDownloader(DictionaryDownloader.CreateHandler()),
-            Path.Combine(Scratch(provider), "dictionaries"),
-            new WordAudioSource(
-                WordAudioSource.CreateHandler(),
-                provider.GetRequiredService<ISharedSettings>(),
-                provider.GetRequiredService<UserSettingsStore>().Keys,
-                provider.GetRequiredService<ILogger<WordAudioSource>>())));
+        serviceCollection.AddSingleton(provider =>
+        {
+            var library = new DictionaryLibrary(Path.Combine(Data(provider), "dictionaries"), provider.GetRequiredService<ILogger<DictionaryLibrary>>());
+            var downloads = new DictionaryDownloader(DictionaryDownloader.CreateHandler());
+            var scratch = Path.Combine(Scratch(provider), "dictionaries");
+            return new DictionaryServices(
+                library,
+                downloads,
+                scratch,
+                new DictionaryUpdates(library, downloads, scratch, TimeProvider.System, provider.GetRequiredService<ILogger<DictionaryUpdates>>()),
+                new WordAudioSource(
+                    WordAudioSource.CreateHandler(),
+                    provider.GetRequiredService<ISharedSettings>(),
+                    provider.GetRequiredService<UserSettingsStore>().Keys,
+                    provider.GetRequiredService<ILogger<WordAudioSource>>()));
+        });
+        serviceCollection.AddHostedService(provider => provider.GetRequiredService<DictionaryServices>().Updates);
         serviceCollection.AddSingleton(provider => new PluginServices(
             new PageFiles(new EmbeddedPageFiles(typeof(Plugin).Assembly)),
             provider.GetRequiredService<ICallerResolver>(),

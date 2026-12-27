@@ -60,6 +60,8 @@ internal static partial class YomitanArchive
         [".svg"] = "image/svg+xml",
     };
 
+    private const string IndexFile = "index.json";
+
     private static readonly JsonDocumentOptions Json = new() { MaxDepth = 1024 };
 
     /// <summary>
@@ -87,19 +89,19 @@ internal static partial class YomitanArchive
         }
     }
 
+    /// <summary>Reads what the dictionary in a zip says of itself, without importing it.</summary>
+    /// <param name="zipPath">The zip.</param>
+    /// <returns>What it says of itself.</returns>
+    /// <exception cref="InvalidDataException">The zip is not a dictionary the plugin can read; the message says why.</exception>
+    public static DictionaryInfo ReadIndex(string zipPath)
+    {
+        using var zip = Open(zipPath);
+        return ReadIndex(ReadIndexFile(zip.GetEntry(IndexFile)));
+    }
+
     private static DictionaryInfo ImportInto(string zipPath, string databasePath, string id, IProgress<double>? progress, CancellationToken cancellationToken)
     {
-        ZipArchive zip;
-        try
-        {
-            zip = ZipFile.OpenRead(zipPath);
-        }
-        catch (InvalidDataException)
-        {
-            throw new InvalidDataException("That file is not a zip. A Yomitan dictionary is a zip with an index.json in it.");
-        }
-
-        using (zip)
+        using (var zip = Open(zipPath))
         {
             // Each file with its place in the zip, by which another view of the same zip finds it, and with its
             // name as Yomitan reads it, which is not always the name .NET gives it.
@@ -110,9 +112,7 @@ internal static partial class YomitanArchive
                 throw new InvalidDataException("That dictionary is too large to import.");
             }
 
-            var index = entries.FirstOrDefault(piece => piece.Name == "index.json")
-                ?? throw new InvalidDataException("That zip has no index.json at its top, so it is not a Yomitan dictionary.");
-            var info = ReadIndex(Read(index.Entry, index.Name, MaxSmallFileBytes));
+            var info = ReadIndex(ReadIndexFile(entries.FirstOrDefault(piece => piece.Name == IndexFile)?.Entry));
             info.Id = id;
 
             var terms = Banks(entries, TermBank(), Kind.Terms);
@@ -224,7 +224,27 @@ internal static partial class YomitanArchive
         }
     }
 
-    private static DictionaryInfo ReadIndex(byte[] json)
+    private static ZipArchive Open(string zipPath)
+    {
+        try
+        {
+            return ZipFile.OpenRead(zipPath);
+        }
+        catch (InvalidDataException)
+        {
+            throw new InvalidDataException("That file is not a zip. A Yomitan dictionary is a zip with an index.json in it.");
+        }
+    }
+
+    private static byte[] ReadIndexFile(ZipArchiveEntry? index) => index is null
+        ? throw new InvalidDataException("That zip has no index.json at its top, so it is not a Yomitan dictionary.")
+        : Read(index, IndexFile, MaxSmallFileBytes);
+
+    /// <summary>Reads what a dictionary says of itself.</summary>
+    /// <param name="json">Its <c>index.json</c>, from its zip or from the address that tells its newest revision.</param>
+    /// <returns>What it says.</returns>
+    /// <exception cref="InvalidDataException">It is not what a dictionary the plugin can read says; the message says why.</exception>
+    internal static DictionaryInfo ReadIndex(byte[] json)
     {
         JsonElement root;
         try

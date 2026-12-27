@@ -44,6 +44,7 @@ public sealed class PluginServices
         Dictionaries = dictionaries.Library;
         DictionaryDownloads = dictionaries.Downloads;
         DictionaryScratch = dictionaries.Scratch;
+        DictionaryUpdates = dictionaries.Updates;
         WordAudio = dictionaries.WordAudio;
         Time = time;
     }
@@ -77,6 +78,9 @@ public sealed class PluginServices
     /// <summary>Gets the folder where uploaded and downloaded dictionaries wait for their import.</summary>
     internal string DictionaryScratch { get; }
 
+    /// <summary>Gets what keeps the dictionaries up to date.</summary>
+    internal DictionaryUpdates DictionaryUpdates { get; }
+
     /// <summary>Gets where the sound of a word comes from.</summary>
     internal WordAudioSource WordAudio { get; }
 
@@ -84,10 +88,12 @@ public sealed class PluginServices
 }
 
 /// <summary>
-/// The dictionaries, what downloads them, where their zips wait for their import, and where words' sounds come from.
+/// The dictionaries, what downloads them and keeps them up to date, where their zips wait for their import, and where
+/// words' sounds come from.
 /// </summary>
 /// <param name="Library">The dictionaries.</param>
 /// <param name="Downloads">What downloads them.</param>
 /// <param name="Scratch">Where zips wait.</param>
+/// <param name="Updates">What keeps them up to date.</param>
 /// <param name="WordAudio">Where words' sounds come from.</param>
-internal sealed record DictionaryServices(DictionaryLibrary Library, DictionaryDownloader Downloads, string Scratch, WordAudioSource WordAudio);
+internal sealed record DictionaryServices(DictionaryLibrary Library, DictionaryDownloader Downloads, string Scratch, DictionaryUpdates Updates, WordAudioSource WordAudio);

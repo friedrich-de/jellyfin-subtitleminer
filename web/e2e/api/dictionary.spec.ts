@@ -10,7 +10,7 @@ import {
 } from '../support/dictionaries';
 import { expect, type Login, signIn, test, tokenHeader } from '../support/fixtures';
 import { API } from '../support/watching';
-import { yomitanZip } from '../support/yomitanZip';
+import { type TestDictionary, yomitanIndex, yomitanZip } from '../support/yomitanZip';
 
 interface Lookup {
   results: {
@@ -135,6 +135,62 @@ test.describe('the dictionaries on the server', () => {
     }
   });
 
+  test('are updated in their place when their publisher has a newer revision', async ({
+    request,
+  }) => {
+    const files: Record<string, Buffer> = {};
+    const publisher = await serveFiles(files);
+    const publish = (title: string, revision: string): TestDictionary => {
+      const dictionary = {
+        ...wordsDictionary(title),
+        revision,
+        updates: {
+          indexUrl: `${publisher.url}/words.json`,
+          downloadUrl: `${publisher.url}/words.zip`,
+        },
+      };
+      files['/words.json'] = yomitanIndex(dictionary);
+      files['/words.zip'] = yomitanZip(dictionary);
+      return dictionary;
+    };
+    const update = async (): Promise<DictionaryList> => {
+      const response = await request.post(`${API}/Dictionaries/Updates`, {
+        headers: tokenHeader(admin.token),
+      });
+      expect(response.status(), await response.text()).toBe(202);
+      return importEnded(request, admin);
+    };
+    try {
+      await uploadDictionary(request, admin, publish('Words [2026-12-26]', '2026.12.26'));
+      await uploadDictionary(request, admin, metaDictionary());
+
+      expect((await update()).Dictionaries.map((item) => [item.Title, item.Updatable])).toEqual([
+        ['Words [2026-12-26]', true],
+        ['E2E Frequencies', false],
+      ]);
+      expect(publisher.asked).toEqual(['/words.json']);
+
+      publish('Words [2026-12-27]', '2026.12.27');
+      const list = await update();
+      expect(list.Dictionaries.map((item) => [item.Title, item.Revision])).toEqual([
+        ['Words [2026-12-27]', '2026.12.27'],
+        ['E2E Frequencies', '1'],
+      ]);
+      expect(list.Updates).toMatchObject({ Automatic: true, Looking: false, Problems: [] });
+      expect(Date.now() - Date.parse(list.Updates.Looked!)).toBeLessThan(60_000);
+      expect(publisher.asked).toEqual(['/words.json', '/words.json', '/words.zip']);
+      expect((await lookUp(request, viewer, '食べる')).results[0]?.term.glossaries).toHaveLength(1);
+    } finally {
+      await publisher.stop();
+    }
+    // Where the publisher is gone, the dictionary stays and the administrator is told.
+    const list = await update();
+    expect(list.Dictionaries).toHaveLength(2);
+    expect(list.Updates.Problems).toEqual([
+      { Title: 'Words [2026-12-27]', Error: expect.stringContaining('could not be reached') },
+    ]);
+  });
+
   test('wait their turn when they are sent while another is imported', async ({ request }) => {
     let release = (): void => undefined;
     const held = new Promise<void>((resolve) => {
@@ -249,6 +305,15 @@ test.describe('the dictionaries on the server', () => {
       data: { Url: 'http://127.0.0.1:9/words.zip' },
     });
     expect(download.status()).toBe(403);
+    const update = await request.post(`${API}/Dictionaries/Updates`, {
+      headers: tokenHeader(viewer.token),
+    });
+    expect(update.status()).toBe(403);
+    const automatic = await request.put(`${API}/Dictionaries/Updates`, {
+      headers: tokenHeader(viewer.token),
+      data: { Automatic: false },
+    });
+    expect(automatic.status()).toBe(403);
     expect((await listDictionaries(request, admin)).Dictionaries).toEqual([]);
   });
 

@@ -104,12 +104,15 @@ public sealed class DictionariesControllerTests : IDisposable
             (await Controller().PutDictionaries(new DictionaryOrderChange { Order = [] })).Result,
             (await Controller().DeleteDictionary("x")).Result,
             (await Controller().DeleteImport()).Result,
+            (await Controller().PostUpdates()).Result,
+            (await Controller().PutUpdates(new DictionaryUpdatesSetting { Automatic = false })).Result,
         })
         {
             Assert.Equal(DictionariesController.OnlyAdministrators, Problem(result, StatusCodes.Status403Forbidden).Detail);
         }
 
         Assert.Empty(_test.DownloadNetwork.Asked);
+        Assert.True(_test.Dictionaries.AutomaticUpdates);
     }
 
     [Fact]

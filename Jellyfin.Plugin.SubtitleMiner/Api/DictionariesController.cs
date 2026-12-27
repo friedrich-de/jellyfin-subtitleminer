@@ -226,7 +226,60 @@ public class DictionariesController : ControllerBase
     }
 
     /// <summary>
-    /// Stops the import that runs.
+    /// Looks for newer revisions of the dictionaries that can be updated, and imports those there are. Both run on
+    /// the server; <see cref="GetDictionaries"/> says how far they are.
+    /// </summary>
+    /// <returns>What the look does.</returns>
+    [HttpPost("Updates")]
+    [Produces(MediaTypeNames.Application.Json)]
+    [ProducesResponseType(StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<DictionariesView>> PostUpdates()
+    {
+        var caller = await _services.Callers.ResolveAsync(HttpContext).ConfigureAwait(false);
+        if (caller is null)
+        {
+            return Problem(SubtitleMinerController.NoUser, statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        if (!caller.IsAdministrator)
+        {
+            return Problem(OnlyAdministrators, statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        _services.DictionaryUpdates.Start();
+        return Accepted(View(caller));
+    }
+
+    /// <summary>
+    /// Has the server look for newer revisions by itself once a day, or no longer.
+    /// </summary>
+    /// <param name="setting">Whether it does.</param>
+    /// <returns>The dictionaries.</returns>
+    [HttpPut("Updates")]
+    [Consumes(MediaTypeNames.Application.Json)]
+    [Produces(MediaTypeNames.Application.Json)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<DictionariesView>> PutUpdates([FromBody] DictionaryUpdatesSetting setting)
+    {
+        var caller = await _services.Callers.ResolveAsync(HttpContext).ConfigureAwait(false);
+        if (caller is null)
+        {
+            return Problem(SubtitleMinerController.NoUser, statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        if (!caller.IsAdministrator)
+        {
+            return Problem(OnlyAdministrators, statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        _services.Dictionaries.AutomaticUpdates = setting.Automatic;
+        return View(caller);
+    }
+
+    /// <summary>
+    /// Stops the import that runs, and a look for newer revisions.
     /// </summary>
     /// <returns>What the import does.</returns>
     [HttpDelete("Import")]
@@ -246,6 +299,7 @@ public class DictionariesController : ControllerBase
             return Problem(OnlyAdministrators, statusCode: StatusCodes.Status403Forbidden);
         }
 
+        _services.DictionaryUpdates.Cancel();
         _services.Dictionaries.CancelImport();
         return View(caller);
     }
@@ -315,6 +369,8 @@ public class DictionariesController : ControllerBase
 
     private DictionariesView View(Caller caller)
     {
+        // Read before the imports: a look that has ended by then has asked for all of its imports.
+        var looking = _services.DictionaryUpdates.Looking;
         var import = _services.Dictionaries.Import;
         return new DictionariesView
         {
@@ -335,6 +391,7 @@ public class DictionariesController : ControllerBase
                     Url = info.Url,
                     Attribution = info.Attribution,
                     DownloadUrl = info.DownloadUrl,
+                    Updatable = DictionaryUpdates.Updatable(info),
                     Styles = item.Reader.Styles,
                     Bytes = DictionaryLibrary.SizeOf(item.Reader),
                     Imported = info.Imported,
@@ -352,6 +409,15 @@ public class DictionariesController : ControllerBase
                 // Only for those who may import: an address a dictionary came from can hold a key.
                 Finished = caller.IsAdministrator
                     ? import.Finished.Select(outcome => new DictionaryImportOutcomeView { Number = outcome.Number, Source = outcome.Source, Title = outcome.Title, Error = outcome.Error }).ToList()
+                    : [],
+            },
+            Updates = new DictionaryUpdatesView
+            {
+                Automatic = _services.Dictionaries.AutomaticUpdates,
+                Looking = looking,
+                Looked = _services.Dictionaries.UpdatesChecked,
+                Problems = caller.IsAdministrator
+                    ? _services.DictionaryUpdates.Problems.Select(problem => new DictionaryUpdateProblemView { Title = problem.Title, Error = problem.Error }).ToList()
                     : [],
             },
             MayManage = caller.IsAdministrator,

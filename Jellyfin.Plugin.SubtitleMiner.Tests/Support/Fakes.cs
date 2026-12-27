@@ -180,9 +180,13 @@ internal sealed class FakeDownloadHandler : HttpMessageHandler
     /// <summary>Gets the addresses that are answered with an error, and which.</summary>
     public Dictionary<string, System.Net.HttpStatusCode> Errors { get; } = [];
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    /// <summary>Gets or sets what every answer waits for.</summary>
+    public Task Until { get; set; } = Task.CompletedTask;
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         Asked.Add(request.RequestUri!);
+        await Until.WaitAsync(cancellationToken);
         if (Unreachable.Contains(request.RequestUri!.AbsoluteUri))
         {
             throw new HttpRequestException("Connection refused (dictionaries.example:443)");
@@ -191,12 +195,12 @@ internal sealed class FakeDownloadHandler : HttpMessageHandler
         var address = request.RequestUri!.AbsoluteUri;
         if (Errors.TryGetValue(address, out var error))
         {
-            return Task.FromResult(new HttpResponseMessage(error) { Content = new StringContent("{\"message\":\"no\"}") });
+            return new HttpResponseMessage(error) { Content = new StringContent("{\"message\":\"no\"}") };
         }
 
         if (!Files.TryGetValue(address, out var data))
         {
-            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound) { ReasonPhrase = "Not Found" });
+            return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound) { ReasonPhrase = "Not Found" };
         }
 
         var content = new ByteArrayContent(data);
@@ -205,7 +209,7 @@ internal sealed class FakeDownloadHandler : HttpMessageHandler
             content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(type);
         }
 
-        return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content });
+        return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content };
     }
 }
 
@@ -225,6 +229,7 @@ internal sealed class TestServices : IDisposable
         Anki = new AnkiGate(Settings, Shared);
         Dictionaries = new DictionaryLibrary(Path.Combine(Scratch, "dictionaries"), NullLogger<DictionaryLibrary>.Instance);
         DictionaryDownloads = new DictionaryDownloader(DownloadNetwork);
+        DictionaryUpdates = new DictionaryUpdates(Dictionaries, DictionaryDownloads, Path.Combine(Scratch, "dictionary-uploads"), Time, NullLogger<DictionaryUpdates>.Instance);
         WordAudio = new WordAudioSource(AudioNetwork, Shared, Keys, NullLogger<WordAudioSource>.Instance);
     }
 
@@ -268,6 +273,8 @@ internal sealed class TestServices : IDisposable
 
     public DictionaryDownloader DictionaryDownloads { get; }
 
+    public DictionaryUpdates DictionaryUpdates { get; }
+
     /// <summary>Gets what answers the audio source for words.</summary>
     public FakeDownloadHandler AudioNetwork { get; } = new();
 
@@ -298,7 +305,7 @@ internal sealed class TestServices : IDisposable
         Shared,
         AnkiClient,
         Anki,
-        new DictionaryServices(Dictionaries, DictionaryDownloads, Path.Combine(Scratch, "dictionary-uploads"), WordAudio),
+        new DictionaryServices(Dictionaries, DictionaryDownloads, Path.Combine(Scratch, "dictionary-uploads"), DictionaryUpdates, WordAudio),
         Time);
 
     /// <summary>Makes a file in the scratch folder and returns its path.</summary>
@@ -314,6 +321,7 @@ internal sealed class TestServices : IDisposable
         Subtitles.Dispose();
         Cutter.Dispose();
         AnkiClient.Dispose();
+        DictionaryUpdates.Dispose();
         Dictionaries.Dispose();
         DictionaryDownloads.Dispose();
         WordAudio.Dispose();
