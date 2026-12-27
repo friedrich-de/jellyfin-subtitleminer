@@ -237,6 +237,29 @@ public sealed class DictionaryUpdatesTests : IDisposable
     }
 
     [Fact]
+    public async Task A_newer_revision_with_no_room_to_wait_for_its_import_is_told_of()
+    {
+        await Import(Words("1"));
+        Publish(Words("2", "newer"));
+        var release = new TaskCompletionSource<string>();
+        Assert.True(_test.Dictionaries.TryStartImport("slow.zip", (_, _) => release.Task));
+        while (_test.Dictionaries.TryStartImport("waits.zip", (_, _) => throw new DictionaryFetchException("No such file.")))
+        {
+        }
+
+        await Controller().PostUpdates();
+        await _test.DictionaryUpdates.Look;
+        var view = (await Controller().GetDictionaries()).Value!;
+        Assert.Equal(["Revision 2 is there, but too many imports are waiting. Look again when they are done."], view.Updates.Problems.Select(problem => problem.Error));
+
+        release.SetException(new DictionaryFetchException("No such file."));
+        await _test.Dictionaries.Job;
+        view = await Look();
+        Assert.Empty(view.Updates.Problems);
+        Assert.Equal("2", Assert.Single(view.Dictionaries).Revision);
+    }
+
+    [Fact]
     public async Task Stop_ends_the_look_too()
     {
         await Import(Words("1"));

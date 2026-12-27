@@ -286,7 +286,7 @@ internal sealed partial class DictionaryUpdates : BackgroundService
 
         token.ThrowIfCancellationRequested();
         _logger.LogInformation("The dictionary {Title} has a newer revision, {Revision}", info.Title, latest.Revision);
-        _library.TryStartImport(
+        var taken = _library.TryStartImport(
             address!.OriginalString,
             async (progress, stop) =>
             {
@@ -309,6 +309,10 @@ internal sealed partial class DictionaryUpdates : BackgroundService
                 }
             },
             updates: info.Id);
+        if (!taken)
+        {
+            throw new DictionaryFetchException($"Revision {latest.Revision} is there, but too many imports are waiting. Look again when they are done.");
+        }
     }
 
     [GeneratedRegex(@"^([0-9]+\.)*[0-9]+$")]

@@ -276,7 +276,7 @@ internal sealed class DictionaryLibrary : IDisposable
     /// when that one is no longer there.
     /// </param>
     /// <returns>
-    /// Whether it started or waits; <c>false</c> when too many wait already, or a newer revision of the same dictionary does.
+    /// Whether it started or waits, or a newer revision of the same dictionary does already; <c>false</c> when too many wait.
     /// </returns>
     public bool TryStartImport(string source, Func<IProgress<double>, CancellationToken, Task<string>> fetch, string? uploaded = null, string? updates = null)
     {
@@ -292,7 +292,7 @@ internal sealed class DictionaryLibrary : IDisposable
             {
                 if (updates is not null && (_current?.Updates == updates || _waiting.Any(other => other.Updates == updates)))
                 {
-                    return false;
+                    return true;
                 }
 
                 if (_waiting.Count >= MaxWaiting)
