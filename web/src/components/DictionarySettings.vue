@@ -19,17 +19,34 @@ const textSize = defineModel<number>('textSize', { required: true });
 const hideTags = defineModel<boolean>('hideTags', { required: true });
 const compact = defineModel<boolean>('compact', { required: true });
 
-/** Dictionaries an administrator may add with one tap: free, and the ones most people use. */
+/**
+ * Dictionaries an administrator may add with one tap: free, and each names where its newer
+ * revisions are, so that the server keeps it up to date.
+ */
 const SUGGESTED = [
   {
     name: 'Jitendex',
     text: 'Japanese to English',
     url: 'https://github.com/stephenmk/stephenmk.github.io/releases/latest/download/jitendex-yomitan.zip',
+    titled: /^jitendex(?![a-z])/i,
+  },
+  {
+    name: 'Kotonohate English',
+    text: 'words explained in English',
+    url: 'https://github.com/friedrich-de/kotonohate/releases/latest/download/terms-en.zip',
+    titled: /^言ノ果テ Words/,
+  },
+  {
+    name: 'Kotonohate Japanese',
+    text: 'words explained in Japanese',
+    url: 'https://github.com/friedrich-de/kotonohate/releases/latest/download/terms-ja.zip',
+    titled: /^言ノ果テ ことば/,
   },
   {
     name: 'JMnedict',
     text: 'names of people and places',
     url: 'https://github.com/yomidevs/jmdict-yomitan/releases/latest/download/JMnedict.zip',
+    titled: /^jmnedict(?![a-z])/i,
   },
 ] as const;
 
@@ -58,23 +75,30 @@ let ended: DictionaryImportOutcome[] = [];
 let unsent: { what: string; why: string }[] = [];
 /** Whether this page saw the import run or started it: only then does it say how it ended. */
 let watching = false;
+/** Whether "Update now" was pressed here and the look for newer revisions has not been told of yet. */
+let updating = false;
 /** Whether Stop was pressed while files were on their way. */
 let halted = false;
 let upload: AbortController | null = null;
 
 const enabled = computed(() => list.value?.Dictionaries.filter((item) => item.Enabled) ?? []);
-const running = computed(() => {
+/** Whether an import runs. */
+const importing = computed(() => {
   const state = list.value?.Import.State;
   return state === 'downloading' || state === 'importing';
 });
+/** Whether the server has something to do here: an import, or a look for newer revisions. */
+const running = computed(() => importing.value || list.value?.Updates.Looking === true);
+/** The dictionaries that name where their newer revisions are, and those that do not. */
+const updatable = computed(() => list.value?.Dictionaries.filter((item) => item.Updatable) ?? []);
+const fixed = computed(() => list.value?.Dictionaries.filter((item) => !item.Updatable) ?? []);
 /**
  * Whether a suggested dictionary is there already: by the address it updates from, or by its title,
  * which carries its revision ("Jitendex.org [2026-11-23]").
  */
 function isInstalled(suggestion: (typeof SUGGESTED)[number]): boolean {
-  const named = new RegExp(`^${suggestion.name}(?![a-z])`, 'i');
   return (list.value?.Dictionaries ?? []).some(
-    (item) => item.DownloadUrl === suggestion.url || named.test(item.Title),
+    (item) => item.DownloadUrl === suggestion.url || suggestion.titled.test(item.Title),
   );
 }
 
@@ -132,15 +156,26 @@ function summary(): { text: string; error: boolean } | null {
       .filter((outcome) => outcome.Error !== undefined)
       .map((outcome) => ({ what: sourceName(outcome.Source), why: outcome.Error! })),
     ...unsent,
+    // Which dictionaries could not be asked for a newer revision, when this page asked.
+    ...(updating
+      ? list.value!.Updates.Problems.map((problem) => ({
+          what: problem.Title,
+          why: `Its newest revision is not known. ${problem.Error}`,
+        }))
+      : []),
   ];
-  if (ready.length + not.length === 0) return null;
+  const what = updating ? 'updated' : 'ready';
+  if (ready.length + not.length === 0)
+    return updating ? { text: 'All dictionaries are up to date.', error: false } : null;
   if (not.length === 0 && ready.length === 1)
-    return { text: `${ready[0]} is ready.`, error: false };
-  if (ready.length === 0 && not.length === 1) return { text: not[0]!.why, error: true };
+    return { text: `${ready[0]} is ${what}.`, error: false };
+  if (ready.length === 0 && not.length === 1 && !updating)
+    return { text: not[0]!.why, error: true };
 
   const lines: string[] = [];
-  if (ready.length === 1) lines.push(`${ready[0]} is ready.`);
-  if (ready.length > 1) lines.push(`${ready.length} dictionaries are ready: ${ready.join(', ')}.`);
+  if (ready.length === 1) lines.push(`${ready[0]} is ${what}.`);
+  if (ready.length > 1)
+    lines.push(`${ready.length} dictionaries are ${what}: ${ready.join(', ')}.`);
   for (const why of new Set(not.map((item) => item.why))) {
     const which = not.filter((item) => item.why === why).map((item) => item.what);
     lines.push(`${which.join(', ')}: ${why}`);
@@ -155,6 +190,7 @@ function settle(): void {
   ended = [];
   unsent = [];
   watching = false;
+  updating = false;
   if (said !== null) message.value = said;
 }
 
@@ -288,9 +324,29 @@ async function send(event: Event): Promise<void> {
   settle();
 }
 
-/** Stops the import that runs, those that wait, and the files still on their way. */
+/** Has the server look for newer revisions of the dictionaries now, and import those there are. */
+function update(): void {
+  void act(() => {
+    updating = true;
+    return props.api.updateDictionaries();
+  }, true).then(() => {
+    // The server refused: there is no look to tell of.
+    if (!running.value) updating = false;
+  });
+}
+
+function setAutomatic(event: Event): void {
+  const box = event.target as HTMLInputElement;
+  void act(() => props.api.setDictionaryUpdates(box.checked)).then(() => {
+    // The box shows what the server keeps, also when it did not take the change.
+    box.checked = list.value?.Updates.Automatic ?? box.checked;
+  });
+}
+
+/** Stops the import that runs, those that wait, the look for newer revisions, and the files still on their way. */
 function stop(): Promise<void> {
   halted = true;
+  updating = false;
   upload?.abort();
   return act(() => props.api.stopDictionaryImport());
 }
@@ -351,9 +407,17 @@ async function saveWordAudio(typed: string): Promise<void> {
   }
 }
 
+const lookedText = computed(() => {
+  const looked = list.value?.Updates.Looked;
+  if (looked === undefined) return 'Not looked yet.';
+  const when = new Date(looked).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' });
+  return `Last looked: ${when}.`;
+});
+
 const importText = computed(() => {
   const job = list.value?.Import;
   if (job === undefined) return '';
+  if (!importing.value) return 'Looking for newer revisions…';
   const what = job.Title ?? (job.Source === undefined ? 'the dictionary' : sourceName(job.Source));
   const doing = job.State === 'downloading' ? 'Downloading' : 'Importing';
   const more = job.Waiting > 0 ? `, ${job.Waiting} more waiting` : '';
@@ -514,10 +578,49 @@ onBeforeUnmount(() => {
           the first dictionary that has them.
         </p>
 
+        <div v-if="updatable.length > 0" class="updates" data-testid="dictionary-updates">
+          <label class="check">
+            <input
+              type="checkbox"
+              :checked="list.Updates.Automatic"
+              :disabled="busy"
+              data-testid="automatic-updates"
+              @change="setAutomatic"
+            />
+            Keep them up to date: the server looks for newer revisions once a day
+          </label>
+          <div class="now">
+            <button
+              class="button"
+              type="button"
+              :disabled="busy || running || sending !== null"
+              data-testid="update-dictionaries"
+              @click="update()"
+            >
+              Update now
+            </button>
+            <span class="muted small" data-testid="updates-looked">{{ lookedText }}</span>
+          </div>
+          <p v-if="fixed.length > 0" class="muted small" data-testid="not-updatable">
+            Not updated, because they do not say where newer revisions are:
+            {{ fixed.map((item) => item.Title).join(', ') }}.
+          </p>
+        </div>
+
+        <p
+          v-if="message !== null"
+          class="small"
+          :class="message.error ? 'error' : 'ok'"
+          :role="message.error ? 'alert' : 'status'"
+          data-testid="dictionary-message"
+        >
+          {{ message.text }}
+        </p>
+
         <template v-if="running || sending !== null">
           <div class="importing" role="status" data-testid="import-progress">
             <span class="small">{{ running ? importText : sendingText }}</span>
-            <progress v-if="running" max="1" :value="list.Import.Progress" />
+            <progress v-if="importing" max="1" :value="list.Import.Progress" />
             <progress v-else />
             <button class="button" type="button" :disabled="busy" @click="stop()">Stop</button>
           </div>
@@ -640,16 +743,6 @@ onBeforeUnmount(() => {
           {{ audioMessage.text }}
         </p>
       </template>
-
-      <p
-        v-if="message !== null"
-        class="small"
-        :class="message.error ? 'error' : 'ok'"
-        :role="message.error ? 'alert' : 'status'"
-        data-testid="dictionary-message"
-      >
-        {{ message.text }}
-      </p>
     </template>
   </section>
 </template>
@@ -812,10 +905,29 @@ h3 {
   accent-color: var(--accent);
 }
 
+.updates {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
 .suggested {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* On a phone, what is in it can take two lines. */
+.suggested .button {
+  height: auto;
+  padding-block: 8px;
 }
 
 .field {

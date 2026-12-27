@@ -61,7 +61,9 @@ Cards reach AnkiWeb when your Anki next syncs. To send them right away, press **
 
 ## The dictionary
 
-No dictionary comes with the plugin. An administrator adds them in the page's settings: Jitendex and JMnedict with one tap, or any Yomitan dictionary from an address or from files, several at once if you like. The Jellyfin server imports them one after another, each in a few seconds (Jitendex in 2 to 4), and keeps them for everyone. Dictionaries can be put in order, turned off and removed. Importing a dictionary that is there already puts the new import in its place.
+No dictionary comes with the plugin. An administrator adds them in the page's settings: Jitendex (Japanese to English), [Kotonohate](https://github.com/friedrich-de/kotonohate) (words explained in English, or in Japanese) and JMnedict (names) with one tap, or any Yomitan dictionary from an address or from files, several at once if you like. The Jellyfin server imports them one after another, each in a few seconds (Jitendex in 2 to 4), and keeps them for everyone. Dictionaries can be put in order, turned off and removed. Importing a dictionary that is there already puts the new import in its place.
+
+Dictionaries stay up to date by themselves, the way Yomitan updates them: once a day the server asks for the newest revision of each dictionary that names where to ask, as all of the suggested ones do, and puts a newer one in the old one's place, in the same spot of the list and on or off as it was. "Update now" in the settings does it at once, and "Keep them up to date" turns the daily look off. The settings name the dictionaries that say nothing of newer revisions; those stay as they are until you import them again.
 
 If a dictionary's small pictures, such as Daijirin's labels 漢 and 文, say "Image failed to load", it was imported by a version before 2.1.0.1, which kept pictures with Shift-JIS names in the zip under names no definition asks for. Import it once more.
 

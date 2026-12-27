@@ -15,6 +15,9 @@ public sealed record DictionariesView
     /// <summary>Gets what the import that runs or ran last is doing.</summary>
     public required DictionaryImportView Import { get; init; }
 
+    /// <summary>Gets how the dictionaries are kept up to date.</summary>
+    public required DictionaryUpdatesView Updates { get; init; }
+
     /// <summary>Gets a value indicating whether the user may add, arrange and remove dictionaries: administrators may.</summary>
     public required bool MayManage { get; init; }
 
@@ -111,6 +114,9 @@ public sealed record DictionaryView
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DownloadUrl { get; init; }
 
+    /// <summary>Gets a value indicating whether it names where newer revisions are announced, so that it can be updated.</summary>
+    public required bool Updatable { get; init; }
+
     /// <summary>Gets its stylesheet, which the popup keeps to its definitions; "" when it has none.</summary>
     public required string Styles { get; init; }
 
@@ -169,6 +175,46 @@ public sealed record DictionaryImportOutcomeView
     /// <summary>Gets why it did not go in, when it did not.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Error { get; init; }
+}
+
+/// <summary>
+/// How the dictionaries are kept up to date.
+/// </summary>
+public sealed record DictionaryUpdatesView
+{
+    /// <summary>Gets a value indicating whether the server looks for newer revisions by itself, once a day.</summary>
+    public required bool Automatic { get; init; }
+
+    /// <summary>Gets a value indicating whether it looks for them now.</summary>
+    public required bool Looking { get; init; }
+
+    /// <summary>Gets when it last looked.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? Looked { get; init; }
+
+    /// <summary>Gets the dictionaries whose newest revision could not be asked for then. Empty for a user who may not import.</summary>
+    public IReadOnlyList<DictionaryUpdateProblemView> Problems { get; init; } = [];
+}
+
+/// <summary>
+/// A dictionary whose newest revision could not be asked for.
+/// </summary>
+public sealed record DictionaryUpdateProblemView
+{
+    /// <summary>Gets the dictionary's title.</summary>
+    public required string Title { get; init; }
+
+    /// <summary>Gets why.</summary>
+    public required string Error { get; init; }
+}
+
+/// <summary>
+/// Whether the server looks for newer revisions of the dictionaries by itself.
+/// </summary>
+public sealed record DictionaryUpdatesSetting
+{
+    /// <summary>Gets a value indicating whether it does.</summary>
+    public required bool Automatic { get; init; }
 }
 
 /// <summary>

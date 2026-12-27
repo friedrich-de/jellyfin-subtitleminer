@@ -51,6 +51,7 @@ const WORDS: DictionaryView = {
   Styles: '.gloss { font-weight: bold; }',
   Bytes: 1_000,
   Imported: '2026-11-24T01:00:00Z',
+  Updatable: false,
 };
 
 function server(found: Record<string, LookupResult[]>) {

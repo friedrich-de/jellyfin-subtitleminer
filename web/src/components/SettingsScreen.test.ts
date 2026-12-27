@@ -60,6 +60,7 @@ function plugin(start: SettingsView, anki: { server?: Collection; device?: Colle
       return json({
         Dictionaries: [],
         Import: { State: 'idle', Progress: 0, Waiting: 0, Finished: [] },
+        Updates: { Automatic: true, Looking: false, Problems: [] },
         MayManage: false,
       });
     }

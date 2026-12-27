@@ -15,6 +15,12 @@ internal sealed class DictionaryList
 {
     /// <summary>Gets the dictionaries.</summary>
     public List<DictionaryListEntry> Dictionaries { get; init; } = [];
+
+    /// <summary>Gets a value indicating whether the server looks for newer revisions by itself; not said yet, it does.</summary>
+    public bool? AutomaticUpdates { get; init; }
+
+    /// <summary>Gets when newer revisions were last looked for.</summary>
+    public DateTimeOffset? UpdatesChecked { get; init; }
 }
 
 /// <summary>One dictionary of the list.</summary>
@@ -89,6 +95,9 @@ internal sealed class DictionaryLibrary : IDisposable
     /// <summary>Why an import that was stopped did not go in, and those that waited behind it.</summary>
     internal const string Stopped = "The import was stopped.";
 
+    /// <summary>Why a newer revision did not go in when its dictionary was removed or replaced before its turn came.</summary>
+    internal const string Gone = "The dictionary was removed or replaced before its newer revision was in.";
+
     private const string BrokeOff = "The dictionary could not be imported: the server ran out of memory.";
     private const string Extension = ".db";
     private const string Unfinished = ".importing";
@@ -102,6 +111,11 @@ internal sealed class DictionaryLibrary : IDisposable
     private Task _job = Task.CompletedTask;
     private bool _disposed;
     private long _imports;
+    private bool _automaticUpdates = true;
+    private DateTimeOffset? _updatesChecked;
+
+    /// <summary>The import that runs, under <see cref="_gate"/>.</summary>
+    private Asked? _current;
 
     /// <summary>The imports asked for while one runs, in the order they were asked for, under <see cref="_gate"/>.</summary>
     private readonly Queue<Asked> _waiting = new();
@@ -151,6 +165,48 @@ internal sealed class DictionaryLibrary : IDisposable
             lock (_gate)
             {
                 return _import;
+            }
+        }
+    }
+
+    /// <summary>Gets or sets a value indicating whether the server looks for newer revisions by itself.</summary>
+    public bool AutomaticUpdates
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _automaticUpdates;
+            }
+        }
+
+        set
+        {
+            lock (_gate)
+            {
+                _automaticUpdates = value;
+                Save();
+            }
+        }
+    }
+
+    /// <summary>Gets or sets when newer revisions were last looked for.</summary>
+    public DateTimeOffset? UpdatesChecked
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _updatesChecked;
+            }
+        }
+
+        set
+        {
+            lock (_gate)
+            {
+                _updatesChecked = value;
+                Save();
             }
         }
     }
@@ -215,10 +271,16 @@ internal sealed class DictionaryLibrary : IDisposable
     /// <param name="source">What is imported, as the page shows it.</param>
     /// <param name="fetch">Gets the zip, telling how far it is.</param>
     /// <param name="uploaded">The zip, when it is on the server already: it is removed too if the import never gets its turn.</param>
-    /// <returns>Whether it started or waits; <c>false</c> when too many wait already.</returns>
-    public bool TryStartImport(string source, Func<IProgress<double>, CancellationToken, Task<string>> fetch, string? uploaded = null)
+    /// <param name="updates">
+    /// The dictionary this is a newer revision of: it takes that one's place whatever its title, and does not go in
+    /// when that one is no longer there.
+    /// </param>
+    /// <returns>
+    /// Whether it started or waits, or a newer revision of the same dictionary does already; <c>false</c> when too many wait.
+    /// </returns>
+    public bool TryStartImport(string source, Func<IProgress<double>, CancellationToken, Task<string>> fetch, string? uploaded = null, string? updates = null)
     {
-        var asked = new Asked(source, fetch, uploaded);
+        var asked = new Asked(source, fetch, uploaded, updates);
         lock (_gate)
         {
             if (_disposed)
@@ -228,6 +290,11 @@ internal sealed class DictionaryLibrary : IDisposable
 
             if (_import.Running)
             {
+                if (updates is not null && (_current?.Updates == updates || _waiting.Any(other => other.Updates == updates)))
+                {
+                    return true;
+                }
+
                 if (_waiting.Count >= MaxWaiting)
                 {
                     return false;
@@ -370,6 +437,7 @@ internal sealed class DictionaryLibrary : IDisposable
     {
         _running?.Dispose();
         _running = new CancellationTokenSource();
+        _current = asked;
         _import = new ImportState { State = "downloading", Source = asked.Source, Waiting = _waiting.Count, Finished = _import.Finished };
         return _running.Token;
     }
@@ -471,10 +539,15 @@ internal sealed class DictionaryLibrary : IDisposable
         var unfinished = Path.Combine(_folder, id + Unfinished);
         try
         {
+            if (asked.Updates is not null && !Installed.Any(item => item.Reader.Info.Id == asked.Updates))
+            {
+                throw new DictionaryFetchException(Gone);
+            }
+
             zip = await asked.Fetch(new Progress(this, "downloading", source), token).ConfigureAwait(false);
             Update(new ImportState { State = "importing", Source = source });
             var info = YomitanArchive.Import(zip, unfinished, id, new Progress(this, "importing", source), token);
-            Install(info, unfinished);
+            Install(info, unfinished, asked.Updates);
             _logger.LogInformation("Imported the dictionary {Title} ({Terms} words, {Frequencies} frequencies, {Pitches} pitch accents)", info.Title, info.Terms, info.Frequencies, info.Pitches);
             return (info.Title, null);
         }
@@ -505,20 +578,33 @@ internal sealed class DictionaryLibrary : IDisposable
 
     /// <summary>
     /// Puts an imported dictionary in place. One with the same title, or a newer revision of one from the same
-    /// address, takes the place of the old one, on or off as it was.
+    /// address, takes the place of the old one, on or off as it was. A newer revision of the dictionary
+    /// <paramref name="updates"/> names takes that one's place, and does not go in when that one was removed while
+    /// it was fetched.
     /// </summary>
-    private void Install(DictionaryInfo info, string unfinished)
+    private void Install(DictionaryInfo info, string unfinished, string? updates)
     {
         var path = Path.Combine(_folder, info.Id + Extension);
         File.Move(unfinished, path);
         var reader = DictionaryReader.TryOpen(path) ?? throw new InvalidDataException("The imported dictionary could not be opened.");
         InstalledDictionary? replaced;
+        bool gone;
         lock (_gate)
         {
-            replaced = _installed.FirstOrDefault(item => SameDictionary(item.Reader.Info, info));
-            var added = new InstalledDictionary(reader, replaced?.Enabled ?? true);
-            _installed = replaced is null ? [.. _installed, added] : _installed.Select(item => item == replaced ? added : item).ToList();
-            Save();
+            replaced = _installed.FirstOrDefault(item => updates is null ? SameDictionary(item.Reader.Info, info) : item.Reader.Info.Id == updates);
+            gone = updates is not null && replaced is null;
+            if (!gone)
+            {
+                var added = new InstalledDictionary(reader, replaced?.Enabled ?? true);
+                _installed = replaced is null ? [.. _installed, added] : _installed.Select(item => item == replaced ? added : item).ToList();
+                Save();
+            }
+        }
+
+        if (gone)
+        {
+            Retire(reader);
+            throw new DictionaryFetchException(Gone);
         }
 
         if (replaced is not null)
@@ -593,6 +679,9 @@ internal sealed class DictionaryLibrary : IDisposable
             _logger.LogWarning(error, "The list of dictionaries could not be read; the dictionaries are listed anew");
         }
 
+        _automaticUpdates = listed.AutomaticUpdates ?? true;
+        _updatesChecked = listed.UpdatesChecked;
+
         // A file the list does not name was removed, but could not be deleted then. Without a list, every file
         // is a dictionary, on.
         var entries = listed.Dictionaries.ToList();
@@ -641,6 +730,8 @@ internal sealed class DictionaryLibrary : IDisposable
         var list = new DictionaryList
         {
             Dictionaries = _installed.Select(item => new DictionaryListEntry { Id = item.Reader.Info.Id, Enabled = item.Enabled }).ToList(),
+            AutomaticUpdates = _automaticUpdates,
+            UpdatesChecked = _updatesChecked,
         };
         var file = Path.Combine(_folder, ListFileName);
         var next = file + ".new";
@@ -673,7 +764,8 @@ internal sealed class DictionaryLibrary : IDisposable
     /// <param name="Source">What is imported, as the page shows it.</param>
     /// <param name="Fetch">Gets the zip, telling how far it is.</param>
     /// <param name="Uploaded">The zip, when it is on the server already.</param>
-    private sealed record Asked(string Source, Func<IProgress<double>, CancellationToken, Task<string>> Fetch, string? Uploaded);
+    /// <param name="Updates">The dictionary this is a newer revision of.</param>
+    private sealed record Asked(string Source, Func<IProgress<double>, CancellationToken, Task<string>> Fetch, string? Uploaded, string? Updates);
 
     /// <summary>Dictionaries kept for reading until this is disposed.</summary>
     internal sealed class Reading(DictionaryLibrary library, IReadOnlyList<DictionaryReader> readers) : IDisposable

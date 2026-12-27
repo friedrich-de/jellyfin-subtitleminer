@@ -3,6 +3,10 @@ import { crc32 } from 'node:zlib';
 /** What goes into a test dictionary in Yomitan's format. */
 export interface TestDictionary {
   title: string;
+  /** '1' when not given. */
+  revision?: string;
+  /** Where its newest revision is told and downloaded; with them the dictionary can be updated. */
+  updates?: { indexUrl: string; downloadUrl: string };
   /** Format 3 term rows: [expression, reading, definitionTags, rules, score, glossary[], sequence, termTags]. */
   terms?: unknown[][];
   /** Term meta rows: [expression, "freq" | "pitch", data]. */
@@ -33,23 +37,24 @@ export function term(
   return [expression, reading, definitionTags, rules, score, glossary, 0, ''];
 }
 
+/** What the dictionary says of itself: the zip's index.json, and what a publisher puts at `indexUrl`. */
+export function yomitanIndex(dictionary: TestDictionary): Buffer {
+  return json({
+    title: dictionary.title,
+    revision: dictionary.revision ?? '1',
+    format: 3,
+    author: 'End-to-end tests',
+    ...(dictionary.frequencyMode ? { frequencyMode: dictionary.frequencyMode } : {}),
+    ...(dictionary.updates ? { isUpdatable: true, ...dictionary.updates } : {}),
+  });
+}
+
 /**
  * The dictionary as a zip, written by hand with every file stored as it is: enough for the
  * plugin, which reads any zip, and no package to add for it.
  */
 export function yomitanZip(dictionary: TestDictionary): Buffer {
-  const files: [string, Buffer][] = [
-    [
-      'index.json',
-      json({
-        title: dictionary.title,
-        revision: '1',
-        format: 3,
-        author: 'End-to-end tests',
-        ...(dictionary.frequencyMode ? { frequencyMode: dictionary.frequencyMode } : {}),
-      }),
-    ],
-  ];
+  const files: [string, Buffer][] = [['index.json', yomitanIndex(dictionary)]];
   if (dictionary.terms?.length) files.push(['term_bank_1.json', json(dictionary.terms)]);
   if (dictionary.metas?.length) files.push(['term_meta_bank_1.json', json(dictionary.metas)]);
   if (dictionary.tags?.length) files.push(['tag_bank_1.json', json(dictionary.tags)]);

@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/friedrich-de/jellyfin-subtitleminer/main/web/public/icons/icon-512.png",
     "versions": [
       {
+        "version": "2.2.0.0",
+        "changelog": "- Dictionaries stay up to date by themselves, the way Yomitan updates them. Once a day the server asks for the newest revision of each dictionary that says where to ask, and puts a newer one in the old one's place, in the same spot of the list and on or off as it was. The settings have a button, \"Update now\", that does it at once and says which dictionaries were updated and which could not be asked, and a box that turns the daily look off. Dictionaries that say nothing of newer revisions stay as they are, and the settings name them. A dictionary imported by an earlier version is updated too.\n- [Kotonohate](https://github.com/friedrich-de/kotonohate) is among the dictionaries to add with one tap, next to Jitendex and JMnedict: once with its words explained in English and once in Japanese.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://raw.githubusercontent.com/friedrich-de/jellyfin-subtitleminer/main/repository/subtitle-miner_2.2.0.0.zip",
+        "checksum": "033cfada79898e9159af207e65d3652e",
+        "timestamp": "2026-12-27T16:01:44Z"
+      },
+      {
         "version": "2.1.0.1",
         "changelog": "- Dictionaries packed on a Japanese Windows show their pictures. Some, such as Daijirin with its label pictures (漢, 文, 派生 and the like), come in a zip that writes the pictures' names in Shift-JIS and puts the same names in UTF-8 into a field beside them. Yomitan reads that field and the plugin did not: it kept those pictures under unreadable names, and the popup said \"Image failed to load\" wherever a definition asked for one. The plugin now takes the names as Yomitan does. **Import such a dictionary once more** to get its pictures: the new import takes the old one's place, in the same spot of the list and on or off as it was.",
         "targetAbi": "12.4.0.0",

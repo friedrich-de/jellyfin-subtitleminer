@@ -13,7 +13,9 @@ export interface DictionaryList {
   Dictionaries: {
     Id: string;
     Title: string;
+    Revision: string;
     Enabled: boolean;
+    Updatable: boolean;
     Terms: number;
     Frequencies: number;
     Pitches: number;
@@ -27,6 +29,12 @@ export interface DictionaryList {
     Error?: string;
     Waiting: number;
     Finished: { Number: number; Source: string; Title?: string; Error?: string }[];
+  };
+  Updates: {
+    Automatic: boolean;
+    Looking: boolean;
+    Looked?: string;
+    Problems: { Title: string; Error: string }[];
   };
   MayManage: boolean;
 }
@@ -188,7 +196,7 @@ export async function importEnded(
     .poll(
       async () => {
         list = await listDictionaries(request, login);
-        return list.Import.State;
+        return list.Updates.Looking ? 'looking' : list.Import.State;
       },
       { timeout: 30_000 },
     )
